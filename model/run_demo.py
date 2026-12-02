@@ -25,22 +25,35 @@ def main():
     if python_on_path:
         candidates.append(Path(python_on_path))
     demo_python = None
+    failures = []
+    check_timeout = 60
     check = 'import ssl, cv2, lap; from PIL import Image; from ultralytics import YOLO'
     for candidate in dict.fromkeys(candidates):
         if not candidate.is_file():
             continue
         try:
             result = subprocess.run(
-                [str(candidate), '-B', '-c', check],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+                [str(candidate), '-B', '-X', 'utf8', '-c', check],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                encoding='utf-8', errors='replace', timeout=check_timeout,
             )
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if result.returncode == 0:
-            demo_python = candidate
-            break
+        except subprocess.TimeoutExpired:
+            failures.append(f'{candidate}: 패키지 검사 시간 초과 ({check_timeout}초)')
+        except OSError as exc:
+            failures.append(f'{candidate}: {exc}')
+        else:
+            if result.returncode == 0:
+                demo_python = candidate
+                break
+            lines = result.stderr.strip().splitlines()
+            detail = lines[-1] if lines else f'종료 코드 {result.returncode}'
+            failures.append(f'{candidate}: {detail}')
     if demo_python is None:
-        raise SystemExit('SSL과 필수 패키지가 정상인 파이썬 환경이 없습니다. 환경을 활성화하고 requirements.txt를 설치하세요.')
+        detail = '\n'.join(f'  - {failure}' for failure in failures)
+        message = 'SSL과 필수 패키지가 정상인 파이썬 환경이 없습니다.'
+        if detail:
+            message += f'\n{detail}'
+        raise SystemExit(message)
     print(f'사용할 파이썬: {demo_python}', flush=True)
     command = [
         str(demo_python), '-B', str(ROOT / 'scripts/demo_camera.py'),

@@ -10,6 +10,8 @@ from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
+import torch
+from ultralytics.engine.results import Boxes
 from scripts import demo_camera
 
 
@@ -41,17 +43,18 @@ class RoiRefreshTests(unittest.TestCase):
     def saved(self):
         return json.loads(self.roi_file.read_text(encoding='utf-8'))['roi']
 
-    def run_demo(self, autos, keys, manual=None, source='0', relative=False):
+    def run_demo(self, autos, keys, manual=None, source='0', relative=False, fixed=False, boxes=None):
         image = np.zeros((480, 640, 3), dtype=np.uint8)
         cap = Mock()
         cap.get.return_value = 30
         cap.read.return_value = (True, image)
         model = Mock()
         model.names = {0: 'person'}
-        model.track.return_value = [SimpleNamespace(boxes=None)]
+        model.track.return_value = [SimpleNamespace(boxes=boxes)]
         live = FakeLive()
         roi_arg = 'config/fixed_roi.json' if relative else str(self.roi_file)
-        args = ['demo_camera.py', '--source', source, '--roi-file', roi_arg]
+        roi_option = '--fixed-roi' if fixed else '--roi-file'
+        args = ['demo_camera.py', '--source', source, roi_option, roi_arg]
         with ExitStack() as stack:
             stack.enter_context(patch('sys.argv', args))
             stack.enter_context(patch.object(demo_camera, 'ROOT', self.base))
@@ -61,8 +64,12 @@ class RoiRefreshTests(unittest.TestCase):
             stack.enter_context(patch.object(demo_camera, 'LatestFrameCapture', return_value=live))
             auto = stack.enter_context(patch.object(demo_camera, 'auto_detect_crosswalk_roi', side_effect=autos))
             manual_call = stack.enter_context(patch.object(demo_camera, 'select_roi', return_value=manual))
-            panel = stack.enter_context(patch.object(demo_camera, 'draw_panel', return_value=image.copy()))
+            panel = stack.enter_context(patch.object(
+                demo_camera, 'draw_panel',
+                side_effect=lambda h, w, *args, **kwargs: np.zeros((h, w, 3), dtype=np.uint8)))
             stack.enter_context(patch.object(cv2, 'namedWindow'))
+            stack.enter_context(patch.object(cv2, 'resizeWindow'))
+            stack.enter_context(patch.object(cv2, 'getWindowImageRect', return_value=(0, 0, 960, 540)))
             stack.enter_context(patch.object(cv2, 'imshow'))
             poll = stack.enter_context(patch.object(cv2, 'waitKey', side_effect=keys))
             stack.enter_context(patch.object(cv2, 'getWindowProperty', return_value=1))
@@ -77,6 +84,17 @@ class RoiRefreshTests(unittest.TestCase):
         else:
             cap.release.assert_called_once()
         return auto, manual_call, model, panel
+
+    def test_fixed_polygon_is_used_without_auto_or_manual_refresh(self):
+        roi = [[.4, .37], [.515, .411], [.533, 1], [.351, 1]]
+        self.seed(roi)
+        auto, manual, model, panel = self.run_demo(
+            [], [ord('a'), ord('z'), ord('q')], fixed=True, relative=True)
+        auto.assert_not_called()
+        manual.assert_not_called()
+        self.assertTrue(panel.call_args.kwargs['roi_defined'])
+        self.assertEqual(model.track.call_count, 3)
+        self.assertEqual(self.saved(), roi)
 
     def test_each_launch_overwrites_one_existing_file(self):
         self.seed([.01, .01, .1, .1])
@@ -122,6 +140,23 @@ class RoiRefreshTests(unittest.TestCase):
         manual.assert_called_once()
         self.assertEqual(self.saved(), roi)
         self.assertEqual(len(list(self.roi_file.parent.iterdir())), 1)
+
+    def test_manual_regions_are_saved_and_each_counts_crossing_pedestrians(self):
+        regions = [
+            [[.1, .1], [.3, .1], [.2, .6]],
+            [[.55, .1], [.85, .1], [.85, .6], [.55, .6]],
+        ]
+        boxes = Boxes(torch.tensor([[110, 80, 140, 120, .9, 0],
+                                    [430, 80, 460, 120, .9, 0],
+                                    [300, 80, 340, 120, .9, 0]]), (480, 640))
+        _, manual, _, panel = self.run_demo(
+            [None], [ord('z'), ord('q')], manual=regions, boxes=boxes)
+        manual.assert_called_once()
+        self.assertEqual(self.saved(), regions)
+        self.assertEqual(list(self.roi_file.parent.iterdir()), [self.roi_file])
+        self.assertEqual(panel.call_args.args[2:5], (2, 1, True))
+        _, _, _, fixed_panel = self.run_demo([], [ord('q')], fixed=True, boxes=boxes)
+        self.assertEqual(fixed_panel.call_args.args[2:5], (2, 1, True))
 
     def test_failed_auto_after_manual_selection_preserves_manual_roi(self):
         roi = [.2, .3, .4, .5]

@@ -74,6 +74,25 @@ class PolygonSelectorTests(unittest.TestCase):
     def test_escape_keeps_previous_region(self):
         self.assertIsNone(self.select(iter([([],27)])))
 
+    def test_add_two_regions_with_different_numbers_of_vertices(self):
+        left = cv2.EVENT_LBUTTONDOWN
+        triangle = [(20, 20), (85, 20), (50, 80)]
+        quadrilateral = [(130, 20), (210, 20), (210, 110), (130, 110)]
+        actions = iter([
+            ([(left, x, y) for x, y in triangle], ord('n')),
+            ([(left, x, y) for x, y in quadrilateral], 13),
+        ])
+        result = self.select(actions)
+        self.assertEqual([len(region) for region in result], [3, 4])
+        for region, expected in zip(result, (triangle, quadrilateral)):
+            np.testing.assert_allclose(region, np.array(expected) / [239, 159])
+
+    def test_enter_can_confirm_already_added_regions_without_an_extra_point(self):
+        left = cv2.EVENT_LBUTTONDOWN
+        actions = iter([([(left, 20, 20), (left, 100, 20), (left, 20, 100)], ord('n')),
+                        ([], 13)])
+        self.assertEqual(len(self.select(actions)), 3)
+
     def test_invalid_polygon_stays_open_until_corrected(self):
         left=cv2.EVENT_LBUTTONDOWN
         actions=iter([

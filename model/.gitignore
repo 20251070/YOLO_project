@@ -3,7 +3,9 @@ __pycache__/
 *.pyc
 runs/
 *.pt
+!/models/crosswalk.pt
 config/*.json
+!config/crosswalk_oneclick_roi.json
 # 원본 영상과 학습 결과는 제외하며, 학습 이미지와 라벨은 Git으로 관리합니다.
 data/raw/
 *.cache

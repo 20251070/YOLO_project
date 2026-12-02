@@ -57,9 +57,11 @@ def contains_point(polygon, point):
 
 
 def select_polygon(image, draw_text):
-    """경계 순서대로 점을 찍어 오목한 다각형도 지정합니다."""
+    """경계를 따라 다각형을 그리고, 여러 영역을 함께 확정합니다."""
     title = 'Crosswalk polygon'
     height, width = image.shape[:2]
+    scale = np.array([max(1, width - 1), max(1, height - 1)])
+    completed = []
     points = []
     hover = [None]
     message = ['경계를 따라 점을 세 개 이상 찍으세요.']
@@ -77,10 +79,17 @@ def select_polygon(image, draw_text):
     try:
         while True:
             preview = image.copy()
+            overlay = preview.copy()
+            for region in completed:
+                cv2.fillPoly(overlay, [region], (120, 220, 60))
             if len(points) >= 3:
-                overlay = preview.copy()
-                cv2.fillPoly(overlay, [np.array(points,np.int32)], (255,185,0))
-                preview = cv2.addWeighted(overlay,.22,preview,.78,0)
+                cv2.fillPoly(overlay, [np.array(points, np.int32)], (255, 185, 0))
+            preview = cv2.addWeighted(overlay, .22, preview, .78, 0)
+            for index, region in enumerate(completed, 1):
+                color = (120, 220, 60)
+                cv2.polylines(preview, [region], True, color, 2, cv2.LINE_AA)
+                cv2.putText(preview, str(index), tuple(region[0]),
+                            cv2.FONT_HERSHEY_SIMPLEX, .65, color, 2, cv2.LINE_AA)
             if len(points) >= 2:
                 cv2.polylines(preview,[np.array(points,np.int32)],len(points)>=3,(255,185,0),2,cv2.LINE_AA)
             if points and hover[0] is not None:
@@ -91,10 +100,10 @@ def select_polygon(image, draw_text):
                             cv2.FONT_HERSHEY_SIMPLEX,.45,(0,255,255),1,cv2.LINE_AA)
             canvas = cv2.copyMakeBorder(preview,0,108,0,0,cv2.BORDER_CONSTANT,value=(30,37,44))
             for row,text in enumerate((
-                    '왼쪽 클릭: 점 추가 | Enter/Space: 확정',
-                    '오른쪽 클릭/Backspace: 마지막 점 취소',
-                    'X: 다시 그리기 | C/Esc: 취소',
-                    message[0])):
+                    '클릭: 점 추가 | N: 영역 추가 | Enter/Space: 전체 확정',
+                    '우클릭/Backspace: 점 취소 | 빈 상태에서 Backspace: 이전 영역 편집',
+                    'X: 그리는 영역 지우기 | C/Esc: 전체 취소',
+                    f'추가된 영역 {len(completed)}개 | {message[0]}')):
                 draw_text(canvas,text,10,height+22+row*23,.48,(240,240,240),1)
             cv2.imshow(title,canvas)
             key = cv2.waitKey(20) & 0xFF
@@ -105,16 +114,29 @@ def select_polygon(image, draw_text):
                     return None
             except cv2.error:
                 return None
-            if key in (8,127):
-                if points: points.pop()
-            elif key in (ord('x'),ord('X')):
+            if key in (8, 127):
+                if points:
+                    points.pop()
+                elif completed:
+                    points.extend(map(tuple, completed.pop().tolist()))
+                    message[0] = '이전 영역을 다시 편집합니다.'
+            elif key in (ord('x'), ord('X')):
                 points.clear()
-            elif key in (10,13,32):
-                try:
-                    normalized = np.asarray(points,dtype=np.float64) / [max(1,width-1),max(1,height-1)]
-                    return normalized_points(normalized).tolist()
-                except ValueError as exc:
-                    message[0] = str(exc)
+            elif key in (10, 13, 32, ord('n'), ord('N')):
+                add_more = key in (ord('n'), ord('N'))
+                if points or add_more or not completed:
+                    try:
+                        draft = np.asarray(points, dtype=np.float64).reshape(-1, 2) / scale
+                        normalized = normalized_points(draft)
+                    except ValueError as exc:
+                        message[0] = str(exc)
+                        continue
+                    completed.append(np.rint(normalized * scale).astype(np.int32))
+                    points.clear()
+                if not add_more:
+                    regions = [(region / scale).tolist() for region in completed]
+                    return regions[0] if len(regions) == 1 else regions
+                message[0] = '다음 영역의 경계를 따라 점을 찍으세요.'
     finally:
         try:
             cv2.destroyWindow(title)

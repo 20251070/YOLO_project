@@ -7,14 +7,14 @@ import argparse
 import json
 import time
 import os
-from functools import lru_cache
+from functools import lru_cache    
 from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from ultralytics import YOLO
 
-if __package__:
+if __package__:z
     from .video_source import resolve_video_path, open_video_capture, LatestFrameCapture
 else:
     from video_source import resolve_video_path, open_video_capture, LatestFrameCapture
